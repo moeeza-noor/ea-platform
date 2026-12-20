@@ -1,0 +1,86 @@
+# One codebase, two deployment profiles, selected by DEPLOYMENT_PROFILE in the env file.
+#
+#   SaaS:       docker compose --env-file .env up -d
+#   Dedicated:  docker compose --env-file .env --profile local-llm up -d     (adds an Ollama model server)
+#
+# Copy .env.saas.example or .env.dedicated.example to .env first (scripts/install.sh does this).
+name: ea-platform
+
+x-backend: &backend
+  build: { context: .., dockerfile: deploy/backend.Dockerfile }
+  image: ea-platform-backend:${APP_VERSION:-latest}
+  env_file: .env
+  environment:
+    # non-superuser role (see postgres-init/): row-level security applies to it
+    DATABASE_URL: postgresql://${APP_DB_USER:-ea_app}:${APP_DB_PASSWORD:?set APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-ea}
+    REDIS_URL: redis://redis:6379/0
+    STORAGE_DIR: /data/storage
+  volumes:
+    - storage:/data/storage
+    - ./license:/license:ro
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_started }
+  restart: unless-stopped
+  networks: [internal]
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ea}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-ea}
+      APP_DB_USER: ${APP_DB_USER:-ea_app}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ea} -d ${POSTGRES_DB:-ea}"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+    networks: [internal]
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    restart: unless-stopped
+    networks: [internal]
+
+  backend:
+    <<: *backend
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.worker"]
+    healthcheck: { disable: true }
+
+  web:
+    build: { context: .., dockerfile: deploy/web.Dockerfile }
+    image: ea-platform-web:${APP_VERSION:-latest}
+    ports: ["${HTTP_PORT:-8080}:80"]
+    depends_on: [backend]
+    restart: unless-stopped
+    networks: [internal, edge]
+
+  # Local LLM for dedicated / air-gapped installations. Pull models while online, or load them from an
+  # offline bundle into the ollama volume (see README → Air-gapped installation).
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["local-llm"]
+    volumes: [ollama:/root/.ollama]
+    restart: unless-stopped
+    networks: [internal]
+
+volumes:
+  pgdata:
+  storage:
+  ollama:
+
+networks:
+  # Only "web" publishes a port. For air-gapped sites, additionally block egress at the host firewall;
+  # OUTBOUND_NETWORK=deny already makes the application refuse any non-local AI endpoint.
+  internal:
+  edge:
