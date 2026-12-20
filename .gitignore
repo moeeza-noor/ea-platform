@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+backend/data/
+data/
+node_modules/
+frontend/dist/
+.env
+*.sqlite
+*.sqlite-*
+deploy/backups/
+deploy/license/*.json
+!deploy/license/README.md
