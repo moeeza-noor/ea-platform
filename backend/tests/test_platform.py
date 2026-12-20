@@ -223,6 +223,8 @@ def test_dedicated_profile(tmp_path):
         assert client.post("/api/auth/register", json={"full_name": "X Y", "email": "x@y.test", "password": PASSWORD, "organization": "Zed Corp"}).status_code == 403
         login = client.post("/api/auth/login", json={"email": "admin@corp.test", "password": PASSWORD}).json()
         h = {"Authorization": f"Bearer {login['access_token']}"}
+        # a workspace cannot switch to a cloud model when the deployment denies outbound traffic
+        assert client.patch("/api/admin/workspace", headers=h, json={"llm": {"provider": "anthropic"}}).status_code == 422
         assert login["deployment"]["profile"] == "dedicated" and not login["deployment"]["features"]["billing"]
         assert client.get("/api/admin/billing", headers=h).status_code == 404
         assert client.get("/api/platform/overview", headers=h).status_code == 404

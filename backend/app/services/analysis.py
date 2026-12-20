@@ -269,6 +269,11 @@ def completeness_by_domain(repo: Repository) -> dict:
     per: dict[str, list[float]] = defaultdict(list)
     for e in snap.entities:
         per[e.domain].append(mm.completeness(e.entity_type, e.attributes))
+    # integrations are mostly relationships: each counts as a record, complete when protocol and frequency are known
+    for r in snap.rels:
+        if r.rel_type in INTEGRATION_RELS:
+            attrs = r.attributes or {}
+            per["integration"].append(sum(1 for k in ("protocol", "frequency") if attrs.get(k)) / 2)
     domains = {}
     for d in ["business", "application", "information", "integration", "technology"]:
         vals = per.get(d, [])
@@ -379,6 +384,9 @@ def technology_portfolio(repo: Repository) -> dict:
         status, eos = t.attributes.get("support_status"), t.attributes.get("end_of_support")
         if not eos:
             status, eos = kb.lifecycle_status(prod, t.attributes.get("version"), today)
+        if eos:  # derive from the date so a stored status never goes stale
+            soon = (date.fromisoformat(today) + timedelta(days=365)).isoformat()
+            status = "end_of_life" if eos < today else "end_of_support_soon" if eos <= soon else (status if status != "end_of_life" else "supported")
         rows.append({**entity_dict(t), "support_status": status or "unknown", "end_of_support": eos})
     apps = snap.of(*APP_TYPES)
     dep = Counter(a.attributes.get("deployment") or "unknown" for a in apps)

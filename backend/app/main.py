@@ -86,7 +86,9 @@ def create_app() -> FastAPI:
 
     @app.get("/api/config")
     def public_config():
-        return {"profile": s.deployment_profile, "features": s.features, "registration": s.allow_registration}
+        from .ea.knowledge import INDUSTRY_PACKS
+        return {"profile": s.deployment_profile, "features": s.features, "registration": s.allow_registration,
+                "industries": [{"key": p.key, "label": p.label} for p in INDUSTRY_PACKS.values()]}
 
     # Serve the built SPA when present (nginx serves it in container deployments).
     dist = Path(os.environ.get("FRONTEND_DIST", Path(__file__).resolve().parents[2] / "frontend" / "dist"))

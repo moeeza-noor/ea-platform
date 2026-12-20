@@ -379,10 +379,46 @@ def apply_operation(repo: Repository, op: dict, ref_map: dict[str, str]) -> dict
     raise RepoError(f"Unknown operation: {kind}")
 
 
+def describe_operation(repo: "Repository", op: dict, names: dict[str, str]) -> str:
+    """Human-readable label for a proposed operation (shown in review queues)."""
+    p = op.get("payload", {}) or {}
+
+    def nm(ref):
+        if not ref:
+            return "?"
+        if ref in names:
+            return names[ref]
+        e = repo.db.get(Entity, ref)
+        return e.name if e and e.tenant_id == repo.tenant_id else str(ref)
+
+    kind = op.get("kind")
+    if kind == "create_entity":
+        et = mm.ENTITY_TYPES.get(p.get("entity_type", ""))
+        return f"Add {(et.label if et else p.get('entity_type', 'record')).lower()} '{p.get('name')}'" + (" (TO-BE)" if p.get("state") == "to_be" else "")
+    if kind == "update_entity":
+        fields = sorted(set(p) - {"attributes"}) + sorted((p.get("attributes") or {}).keys())
+        return f"Update {nm(op.get('entity_id'))}: {', '.join(f.replace('_', ' ') for f in fields) or 'details'}"
+    if kind == "change_lifecycle":
+        return f"Set lifecycle of {nm(op.get('entity_id'))} to {str(p.get('lifecycle', '')).replace('_', ' ')}"
+    if kind == "supersede":
+        return f"Supersede {nm(op.get('entity_id'))} with {nm(p.get('replacement_id'))}"
+    if kind == "create_relationship":
+        rt = mm.REL_TYPES.get(p.get("rel_type", ""))
+        return f"{nm(p.get('source_id'))} {rt.label if rt else p.get('rel_type')} {nm(p.get('target_id'))}"
+    if kind == "update_relationship":
+        return f"Update integration details: {', '.join((p.get('attributes') or {}).keys()) or 'attributes'}"
+    if kind == "set_status":
+        return f"Set status of {nm(op.get('entity_id'))} to {p.get('status')}"
+    return str(kind)
+
+
 def create_proposal(repo: Repository, title: str, origin: str, operations: list[dict], *, agent: str = "",
                     origin_ref: dict | None = None, created_by: str | None = None) -> ChangeProposal:
     """Persist a proposal and immediately apply operations that only create drafts."""
     ref_map: dict[str, str] = {}
+    names = {op["ref"]: op.get("payload", {}).get("name", "") for op in operations if op.get("ref")}
+    for op in operations:
+        op.setdefault("label", describe_operation(repo, op, names))
     for i, op in enumerate(operations):
         op.setdefault("id", f"op{i}")
         op.setdefault("decision", "pending")

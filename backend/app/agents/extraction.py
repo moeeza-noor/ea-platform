@@ -320,6 +320,8 @@ def _extract_change(sentence: str, out: dict) -> bool:
 
 
 REL_PATTERNS = [
+    # participle clause binds to the nearest system: "…, Temenos as our core system, running on Oracle 11g"
+    (r"(?P<a>.+?),?\s+(?:running|which runs|that runs)\s+on\s+(?P<b>.+)", "runs_on@last"),
     (r"(?P<a>.+?)\s+(?:is\s+)?integrat\w*\s+with\s+(?P<b>.+)", "integrates_with"),
     (r"(?P<a>.+?)\s+(?:connects|talks|interfaces)\s+(?:to|with)\s+(?P<b>.+)", "integrates_with"),
     (r"(?P<a>.+?)\s+(?:sends|pushes|feeds|passes|exports|publishes|transfers)\s+(?:(?P<data>[\w\s]+?)\s+)?(?:data\s+)?(?:to|into)\s+(?P<b>.+)", "flows_data_to"),
@@ -351,11 +353,19 @@ def _extract_relations(sentence: str, out: dict, state: str) -> None:
         data = m.groupdict().get("data")
         if data and data.strip().lower() not in {"the", "its", "all", "our"}:
             attrs["data_exchanged"] = data.strip()
-        for b in b_names:
-            if a_names[0].lower() == b.lower():
-                continue
-            out["relations"].append({"source": a_names[0], "target": b, "rel_type": rel, "attributes": attrs,
-                                     "state": state, "evidence": sentence})
+        rel, _, mode = rel.partition("@")
+        if mode == "last":
+            sources = [a_names[-1]]
+        elif rel in ("runs_on", "hosted_on") and re.search(r"\b(?:and|both|all)\b", m.group("a"), re.I):
+            sources = a_names  # "SAP and Temenos run on Oracle"
+        else:
+            sources = [a_names[0]]
+        for src in sources:
+            for b in b_names:
+                if src.lower() == b.lower():
+                    continue
+                out["relations"].append({"source": src, "target": b, "rel_type": rel, "attributes": attrs,
+                                         "state": state, "evidence": sentence})
         break
     m = re.search(r"(?P<data>[A-Za-z][\w\s]{1,40}?)\s+data\s+(?:is|are)\s+(?:mastered|maintained|owned|managed|held)\s+in\s+(?P<sys>.+)", sentence, re.I) \
         or re.search(r"(?P<sys>.+?)\s+is\s+(?:the|our)\s+(?:system of record|master|golden source|single source of truth)\s+for\s+(?P<data>[\w\s]+?)(?:\s+data)?$", sentence, re.I)

@@ -180,6 +180,12 @@ def update_workspace(body: WorkspaceSettingsIn, ctx: Ctx = Depends(require("work
         provider = body.llm.get("provider", "none")
         if provider not in ("none", "default", "openai_compatible", "anthropic"):
             raise HTTPException(422, "Unknown provider")
+        if provider not in ("none", "default"):
+            from ..agents.llm import LLMError, get_provider
+            try:
+                get_provider(override={"provider": provider})  # enforces the deployment's outbound-network policy
+            except LLMError as exc:
+                raise HTTPException(422, f"Not allowed in this deployment: {exc}")
         settings = dict(t.settings or {})
         settings["llm"] = {} if provider == "default" else {"provider": provider}
         t.settings = settings

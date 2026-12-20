@@ -142,7 +142,12 @@ class Orchestrator:
                   f"{len(extraction['mentions'])} elements, {len(extraction['relations'])} relationships, "
                   f"{len(extraction['changes'])} changes, {len(extraction['objectives'])} objectives · intent: {extraction['intent']}")
 
-        if pending and extraction["intent"] not in ("query", "analysis", "explain"):
+        # Only treat the message as an answer when it reads like one: a long statement with new goals or
+        # changes ("we want to move to the cloud") must not be consumed as an answer to an open question.
+        answer_like = extraction["intent"] == "answer" or (
+            extraction["intent"] not in ("query", "analysis", "explain")
+            and len(text.split()) <= 12 and not extraction["objectives"] and not extraction["changes"])
+        if pending and answer_like:
             yield act("answers", "Matching your answer to open questions")
             self._apply_answers(text, extraction, pending, st)
         remaining = [q for q in pending if q not in st.consumed]
@@ -267,6 +272,12 @@ class Orchestrator:
                 ep = kb.product(e.attributes.get("catalog_key", ""))
                 if ep and prod and ep.extra.get("generic") and ep.vendor == prod.vendor and ep.category == prod.category:
                     return e
+            # a generic mention (SAP) resolves an already identified specific record (SAP S/4HANA) of the same vendor
+            if prod and prod.extra.get("generic"):
+                same_vendor = [e for e in candidates if (ep := kb.product(e.attributes.get("catalog_key", ""))) and ep.vendor == prod.vendor]
+                same_cat = [e for e in same_vendor if kb.product(e.attributes["catalog_key"]).category == prod.category]
+                if same_cat or same_vendor:
+                    return (same_cat or same_vendor)[0]
         return None
 
     def _add_entity_op(self, st: TurnState, entity_type: str, name: str, attributes: dict, *, state="as_is",

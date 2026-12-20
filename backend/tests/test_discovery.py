@@ -148,3 +148,22 @@ def test_relationships_queries_and_analysis(client, owner):
     assert all(x["evidence"] is not None and x["classification"] for x in f)
     ov = client.get("/api/dashboards/overview", headers=h).json()
     assert ov["counts"]["applications"] == 2 and ov["industry"] == "banking"
+
+
+def test_generic_remention_and_aspiration_are_not_misread(client, owner):
+    """Regression: 'SAP' mentioned after it was identified as S/4HANA must not create a second SAP record, and a
+    goal statement must not be consumed as the answer to an open deployment question."""
+    h, conv = owner["h"], owner["conv"]
+    say(client, h, conv, "We use SAP for finance and Salesforce for CRM.")
+    say(client, h, conv, "S/4HANA")
+    say(client, h, conv, "Salesforce sends customer data to SAP every night via REST API.")
+    apps = entities(client, h, entity_type="application")
+    sap_like = [a for a in apps if a["name"].startswith("SAP")]
+    assert [a["name"] for a in sap_like] == ["SAP S/4HANA"]
+    pending = client.get(f"/api/conversations/{conv}", headers=h).json()["pending"]
+    assert not any("Which SAP solution" in q["text"] for q in pending)
+    before = by_name(entities(client, h), "SAP S/4HANA")["attributes"].get("deployment")
+    say(client, h, conv, "We want to move to the cloud and standardize our databases by 2027.")
+    after = by_name(entities(client, h), "SAP S/4HANA")["attributes"].get("deployment")
+    assert after == before
+    assert len(entities(client, h, entity_type="objective")) == 2
