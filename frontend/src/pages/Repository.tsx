@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import { useApi, useSession } from "../lib/session";
 import { Card, Empty, ErrorNote, Loading, Modal, PageHeader, StateBadge, StatusBadge, fmtDate, human, pct } from "../components/ui";
 import { Field } from "./Auth";
+import { SemanticSearch } from "../components/SemanticSearch";
 
 export function RepositoryPage() {
   const { meta, can, openEntity, typeLabel, bump } = useSession();
@@ -52,6 +53,7 @@ export function RepositoryPage() {
           {can("reports.export") && <button className="btn-ghost" onClick={() => api.download("/export/repository.csv")}><Download size={15} />CSV</button>}
           {can("repo.write") && <button className="btn-primary" onClick={() => setCreating(true)}><Plus size={15} />New record</button>}
         </>} />
+      <SemanticSearch />
       <Card pad={false}>
         <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.06] px-4 py-3">
           <div className="relative w-64">

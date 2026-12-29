@@ -125,7 +125,7 @@ export function Tabs({ tabs, value, onChange }: { tabs: { key: string; label: st
   return (
     <div className="inline-flex rounded-lg border border-white/10 bg-ink-950/50 p-0.5">
       {tabs.map((t) => (
-        <button key={t.key} onClick={() => onChange(t.key)}
+        <button key={t.key} type="button" onClick={() => onChange(t.key)}
           className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${value === t.key ? "bg-accent text-white" : "text-slate-400 hover:text-slate-200"}`}>
           {t.label}
         </button>

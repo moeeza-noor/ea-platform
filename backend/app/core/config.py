@@ -44,6 +44,13 @@ class Settings:
     llm_timeout_seconds: int = 60
     outbound_network: str = "allow"  # allow | deny (dedicated/air-gapped)
 
+    # Semantic retrieval. hashing: built-in, offline, no model (lexical-semantic fallback);
+    # openai_compatible: any /v1/embeddings server (Ollama nomic-embed-text, vLLM, TEI, a corporate gateway).
+    embedding_provider: str = "hashing"
+    embedding_model: str = ""
+    embedding_base_url: str = ""
+    embedding_api_key: str = ""
+
     # Commercial
     credits_per_turn: int = 1
     trial_credits: int = 200
@@ -104,6 +111,10 @@ def get_settings() -> Settings:
         llm_api_key=os.environ.get("LLM_API_KEY", ""),
         llm_timeout_seconds=_int("LLM_TIMEOUT_SECONDS", 60),
         outbound_network=os.environ.get("OUTBOUND_NETWORK", "deny" if profile == "dedicated" else "allow"),
+        embedding_provider=os.environ.get("EMBEDDING_PROVIDER", "hashing").lower(),
+        embedding_model=os.environ.get("EMBEDDING_MODEL", ""),
+        embedding_base_url=os.environ.get("EMBEDDING_BASE_URL", ""),
+        embedding_api_key=os.environ.get("EMBEDDING_API_KEY", ""),
         credits_per_turn=_int("CREDITS_PER_TURN", 1),
         trial_credits=_int("TRIAL_CREDITS", 200),
         license_file=os.environ.get("LICENSE_FILE", ""),

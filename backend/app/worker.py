@@ -1,4 +1,4 @@
-"""Background worker: subscription renewals (SaaS) and licence enforcement (dedicated).
+"""Background worker: subscription renewals (SaaS), licence enforcement (dedicated) and search indexing.
 
 Run with ``python -m app.worker``. It is idempotent and safe to run as a single replica; the interval is
 configurable with WORKER_INTERVAL_SECONDS (default one hour).
@@ -11,8 +11,13 @@ import signal
 import time
 
 from .core.config import get_settings
+from sqlalchemy import select
+
 from .core.db import new_session, set_tenant_context
+from .core.models import Tenant
 from .main import init_database
+from .retrieval import service as retrieval
+from .retrieval.embeddings import EmbeddingError
 from .services import platform
 
 log = logging.getLogger("ea.worker")
@@ -36,9 +41,40 @@ def run_once() -> dict:
             platform.enforce_license(db)
             result = platform.license_status(db)
         db.commit()
-        return result
+        tenant_ids = list(db.scalars(select(Tenant.id)))
     finally:
         db.close()
+    result = dict(result or {})
+    result["search_index"] = refresh_search_indexes(tenant_ids)
+    return result
+
+
+def refresh_search_indexes(tenant_ids: list[str]) -> dict:
+    """Catch-up indexing (new embedding model, documents whose indexing failed, records changed in bulk).
+
+    Each tenant is processed in its own session bound to that tenant, so row-level security applies here too.
+    """
+    summary = {"tenants": 0, "records": 0, "document_passages": 0, "errors": 0}
+    for tid in tenant_ids:
+        db = new_session()
+        try:
+            set_tenant_context(db, tid)
+            r = retrieval.refresh(db, tid)
+            db.commit()
+            summary["tenants"] += 1
+            summary["records"] += r["records"]["indexed"]
+            summary["document_passages"] += r["document_passages"]
+        except EmbeddingError as exc:
+            db.rollback()
+            summary["errors"] += 1
+            log.warning("search indexing skipped for a workspace: %s", exc)
+        except Exception:
+            db.rollback()
+            summary["errors"] += 1
+            log.exception("search indexing failed for a workspace")
+        finally:
+            db.close()
+    return summary
 
 
 def main() -> None:

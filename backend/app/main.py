@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import select, text
 
-from .api import admin, agent, auth, insights, platform_console, repository
+from .api import admin, agent, auth, insights, platform_console, repository, search
 from .core.config import get_settings
 from .core.db import get_engine, new_session, set_tenant_context
 from .core.migrations import startup_lock, upgrade_database
@@ -74,8 +74,8 @@ def create_app() -> FastAPI:
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         return response
 
-    for r in (auth.router, repository.router, agent.router, insights.router, admin.router, platform_console.router,
-              platform_console.partners):
+    for r in (auth.router, repository.router, agent.router, insights.router, search.router, admin.router,
+              platform_console.router, platform_console.partners):
         app.include_router(r)
 
     @app.get("/api/health")

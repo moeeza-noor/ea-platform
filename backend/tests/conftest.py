@@ -19,7 +19,8 @@ def _configure(tmp_path, profile="saas", extra=None):
         "RATE_LIMIT_PER_MINUTE": "10000",
         "FRONTEND_DIST": str(tmp_path / "no-dist"),
     })
-    for k in ("ALLOW_REGISTRATION", "OUTBOUND_NETWORK", "LICENSE_PUBLIC_KEY", "TRIAL_CREDITS", "BOOTSTRAP_ADMIN_EMAIL"):
+    for k in ("ALLOW_REGISTRATION", "OUTBOUND_NETWORK", "LICENSE_PUBLIC_KEY", "TRIAL_CREDITS", "BOOTSTRAP_ADMIN_EMAIL",
+              "BOOTSTRAP_ADMIN_PASSWORD", "EMBEDDING_PROVIDER", "EMBEDDING_BASE_URL", "EMBEDDING_MODEL", "EMBEDDING_API_KEY"):
         os.environ.pop(k, None)
     os.environ.update(extra or {})
     from app.core import config, db
@@ -39,7 +40,7 @@ def make_client(tmp_path, profile="saas", extra=None):
     if os.environ.get("TEST_DATABASE_URL"):
         eng = get_engine()
         with eng.begin() as c:
-            c.exec_driver_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
+            c.exec_driver_sql("DROP OWNED BY CURRENT_USER")  # keeps extensions the superuser installed (pgvector)
     return TestClient(main.app)
 
 
