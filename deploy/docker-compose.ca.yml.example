@@ -1,0 +1,12 @@
+# Only for networks with a TLS-inspecting proxy: copy to docker-compose.ca.yml, point "file" at your CA bundle and
+# build with:  docker compose -f docker-compose.yml -f docker-compose.ca.yml --env-file .env build
+services:
+  backend:
+    build: { secrets: [extra_ca] }
+  worker:
+    build: { secrets: [extra_ca] }
+  web:
+    build: { secrets: [extra_ca] }
+secrets:
+  extra_ca:
+    file: /etc/ssl/certs/corporate-ca.pem

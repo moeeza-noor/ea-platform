@@ -1,0 +1,187 @@
+# Virtual Enterprise Architect
+
+An AI-assisted, multi-agent enterprise architecture platform. People describe their organisation in plain
+language; a team of architecture agents turns what they say into governed, versioned records in a central
+repository. Dashboards, diagrams, gap analysis, roadmaps and reports are all computed from that repository.
+None of them uses templates or demo data.
+
+One codebase ships in two commercial models, selected by `DEPLOYMENT_PROFILE`:
+
+| | **SaaS** (`saas`) | **Dedicated** (`dedicated`) |
+|---|---|---|
+| Tenancy | Many customer workspaces, isolated in the API and by PostgreSQL row-level security | Single organisation (more workspaces possible) |
+| Sign-up | Self-service with trial credits | Closed; the administrator invites users |
+| Commercial | Plans, credits, invoices, renewals, operator console, partner portal | Offline-verified signed licence; read-only on expiry, export always available |
+| AI | Deterministic engine, or a cloud or self-hosted model | Deterministic engine or a **local** model (Ollama/vLLM). `OUTBOUND_NETWORK=deny` refuses any non-local endpoint |
+
+The design is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). It covers the existing-project inspection, system architecture,
+data model, deployment boundaries, security and the phased plan.
+
+## Repository layout
+
+```
+ea-platform/
+  backend/            FastAPI app (app/), tests (tests/)
+    app/agents/       orchestrator, specialist agents, extraction, LLM providers
+    app/ea/           metamodel and knowledge layer (product catalogue, industry packs, frameworks)
+    app/services/     repository, analysis, diagrams, reports, importer, platform (billing/licensing)
+    app/api/          REST + SSE endpoints
+    app/worker.py     renewals (SaaS) / licence enforcement (dedicated)
+  frontend/           React + TypeScript + Tailwind single-page app
+  deploy/             docker-compose, Dockerfiles, nginx, env examples, install/backup/restore/upgrade scripts
+  ops/license_tool.py vendor-side licence key generation and signing
+  docs/ARCHITECTURE.md
+```
+
+The existing Rollback bakery app at the repository root is unchanged.
+
+## Run locally (development)
+
+```bash
+# backend (SQLite by default)
+cd ea-platform/backend
+pip install -r requirements-dev.txt
+SECRET_KEY=dev-secret-change-me-0123456789abcdef \
+BOOTSTRAP_ADMIN_EMAIL=operator@example.com BOOTSTRAP_ADMIN_PASSWORD='Operat0rPassw0rd' \
+uvicorn app.main:app --reload --port 8000
+
+# frontend (proxies /api to :8000)
+cd ea-platform/frontend
+npm install
+npm run dev            # http://localhost:5173
+```
+
+`npm run build` writes `frontend/dist`. When that folder exists, the backend serves it itself at
+http://localhost:8000.
+
+Tests:
+
+```bash
+cd ea-platform/backend
+python -m pytest tests                                                     # SQLite
+TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/ea_test python -m pytest tests   # PostgreSQL, incl. RLS test
+```
+
+The PostgreSQL user for tests must **not** be a superuser, because superusers bypass row-level security.
+
+## Deploy with Docker Compose (Ubuntu)
+
+```bash
+cd ea-platform/deploy
+./scripts/install.sh saas        # or: dedicated   — first run creates .env with generated secrets
+$EDITOR .env                     # set BOOTSTRAP_ADMIN_* (and licence values for dedicated)
+./scripts/install.sh saas        # builds and starts postgres, redis, backend, worker, web
+```
+
+* The web container (nginx) is the only published port (`HTTP_PORT`, default 8080). Put TLS in front of it,
+  for example at a load balancer or with your own nginx/Traefik certificate setup.
+* The application connects to PostgreSQL as a non-superuser role (`APP_DB_USER`), which
+  `postgres-init/01-app-role.sh` creates. Row-level security therefore applies to every query.
+* The dedicated profile with a local model: set `LLM_PROVIDER=openai_compatible`,
+  `LLM_BASE_URL=http://ollama:11434/v1` and `LLM_MODEL`. `install.sh` then also starts the `ollama` service
+  (compose profile `local-llm`) and pulls the model.
+* **Air-gapped installation:** on a connected machine, run `docker compose build`, then `docker save` the
+  images plus `postgres:16-alpine`, `redis:7-alpine` and `ollama/ollama`. Copy the model directory from an
+  Ollama volume as well. On the target, `docker load` the images and restore the model into the `ollama`
+  volume. Run `./scripts/upgrade.sh --offline` for later upgrades. Block egress at the host firewall too.
+* **Networks with TLS inspection:** copy `docker-compose.ca.yml.example` to `docker-compose.ca.yml`, point it at
+  your CA bundle, and build with `-f docker-compose.yml -f docker-compose.ca.yml`. The CA is passed as a build
+  secret and is not stored in the images.
+* Backups: `./scripts/backup.sh` (database dump + documents + checksums) and
+  `./scripts/restore.sh backups/<timestamp>`.
+
+### Licences (dedicated)
+
+```bash
+python ops/license_tool.py keygen --out vendor_key            # vendor, once; keep vendor_key.private secret
+python ops/license_tool.py sign --key vendor_key.private --customer "Acme Bank" \
+       --expires 2027-12-31 --max-users 250 --out license.json
+```
+
+The customer sets `LICENSE_PUBLIC_KEY` to the contents of `vendor_key.public`. They then either place
+`license.json` in `deploy/license/` or paste it in *Administration → Licence*. Verification works offline.
+When a licence expires, workspaces become read-only, but reports and full data export keep working.
+
+## Using the platform
+
+1. **Architecture Agent:** describe your landscape, for example *"We are a retail bank. We use SAP for
+   finance, Salesforce for CRM and Temenos as our core banking system, running on Oracle Database 11g."*
+   * The agents classify each item and enrich it from the knowledge base (vendor, category, lifecycle,
+     end-of-support dates).
+   * They infer capabilities with reduced confidence and record every fact as a **proposed** record that
+     carries its source, evidence and confidence.
+   * They then ask context-aware follow-up questions, such as which SAP product, which deployment model, or
+     the protocol and frequency of an integration. Quick-reply chips answer them in one click.
+   * Natural-language changes work too: *"We are migrating from Siebel to Salesforce"* supersedes the old
+     record and keeps its history and relationships.
+2. **Import:** Excel/CSV inventories are mapped column by column and matched against existing records to
+   avoid duplicates. Documents (PDF/DOCX/PPTX/TXT/MD) are treated as untrusted input. Facts extracted from
+   them become low-confidence proposals.
+3. **Governance:** new records are applied immediately as unverified drafts. Changes to verified records,
+   lifecycle changes and supersessions wait for approval. You approve or reject each operation or a whole
+   proposal. Every action is in the audit log, and baselines can be captured and compared.
+4. **Domain views:**
+   * Business: capability map with coverage and the industry reference model.
+   * Application, Information, Integration and Technology: charts, inventories and interactive diagrams
+     with AS-IS/TO-BE, unverified items dashed, click-through to the profile and PNG export.
+5. **Analysis and Gap Analysis:** each finding is labelled *confirmed gap*, *potential gap*,
+   *AI recommendation*, *benchmark observation* or *missing information*. Each one cites the records it is
+   based on. Findings can be validated or dismissed, and turned into a draft roadmap.
+6. **Roadmap:** initiatives in phases, linked to objectives and gaps, each approved or rejected by a person.
+7. **Reports:** 14 report types in PDF, Excel, PowerPoint and CSV, generated from the live repository.
+   Unverified content is labelled.
+
+## Status
+
+What is implemented and verified (backend test suite on SQLite and PostgreSQL, plus browser-driven
+end-to-end runs of the built UI and of the Docker Compose stack in both profiles):
+
+* Deployment profiles and feature boundaries (SaaS vs dedicated), with an outbound-network policy that refuses
+  cloud or non-local AI endpoints in dedicated mode.
+* Authentication (scrypt, JWT) and a role/permission matrix enforced on every endpoint.
+* Tenant isolation, in two layers:
+  * every query is scoped to a tenant;
+  * PostgreSQL forces row-level security on tenant tables. A test confirms the DB blocks cross-tenant
+    reads, updates and deletes even without application filters.
+* Consultant access only through an explicit, expiring and revocable customer grant. The partner portal
+  shows commercial data only.
+* Metamodel-driven repository:
+  * 25 entity types and 19 relationship types;
+  * every change creates a version, and every action is audited;
+  * duplicate detection, search, bulk verification, snapshots and comparison.
+* Multi-agent discovery:
+  * an orchestrator plus business, application, information, integration, technology, gap, roadmap and
+    governance agents;
+  * a deterministic extraction engine that works with no model, optionally strengthened by an LLM whose
+    output is schema-validated;
+  * follow-up questions, change handling (migrate, replace, upgrade, retire, introduce, move) and
+    proposals with human approval;
+  * streaming responses (SSE).
+* Knowledge layer:
+  * about 130 enterprise products with editions and vendor end-of-support dates;
+  * 8 industry packs with capability reference models, regulations and discovery questions;
+  * TOGAF, ArchiMate, Gartner TIME, IT4IT and COBIT reference concepts.
+* Analysis rules, TIME suggestions, completeness scoring, capability coverage, the roadmap generator, and
+  14 report types in 4 formats.
+* SaaS commerce:
+  * plans, a credit ledger, usage metering, invoices and renewals (the worker runs them; expired workspaces
+    become read-only);
+  * an operator console and partner referral/resale.
+* Dedicated: Ed25519 offline licences, read-only on expiry, full ZIP export, and backup/restore/upgrade
+  scripts.
+
+Known limitations / next steps:
+
+* **Payments:** invoices are recorded and marked paid by an operator; there is no payment-gateway integration
+  yet (Stripe or similar would be wired to `mark_invoice_paid`).
+* **Semantic retrieval:** documents are processed with extraction, not vector search. pgvector-based retrieval
+  over uploaded documents is the planned Phase 2 addition; Redis is provisioned but not yet used (rate limiting is
+  in-process, which is correct for a single backend replica; move it to Redis before scaling out).
+* **Document ingestion** captures entities and relationships. Change statements found in documents, such as
+  "we plan to replace X", are not yet turned into change proposals. Only conversation turns do that today.
+* **Schema migrations** use `create_all` (additive). Introduce Alembic before the first schema change that
+  alters existing columns.
+* **SSO** (SAML/OIDC), email delivery for invitations (temporary passwords are shown to the inviting admin
+  today), and MFA are not implemented.
+* The LLM path is tested against the provider interfaces; quality with a specific local model should be evaluated
+  on customer-like data before go-live.
