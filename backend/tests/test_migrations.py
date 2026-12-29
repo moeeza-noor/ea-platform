@@ -17,7 +17,7 @@ def _fresh_engine(tmp_path):
     eng = get_engine()
     if eng.dialect.name == "postgresql":
         with eng.begin() as c:
-            c.exec_driver_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
+            c.exec_driver_sql("DROP OWNED BY CURRENT_USER")  # keeps extensions the superuser installed (pgvector)
     return eng
 
 
@@ -41,11 +41,16 @@ def test_migrated_schema_matches_models(tmp_path):
 
 
 def test_database_created_before_migrations_is_adopted(tmp_path):
-    from app.core import models  # noqa: F401
-    from app.core.db import Base
-    from app.core.migrations import current_revision, head_revision, upgrade_database
+    """Installs from before migrations had the baseline schema (built by create_all) and no alembic_version."""
+    from app.core import models
+    from app.core.migrations import BASELINE_REVISION, alembic_config, current_revision, head_revision, upgrade_database
     eng = _fresh_engine(tmp_path)
-    Base.metadata.create_all(eng)  # how the schema was created before migrations
+    with eng.connect() as conn:
+        cfg = alembic_config()
+        cfg.attributes["connection"] = conn
+        command.upgrade(cfg, BASELINE_REVISION)
+        conn.exec_driver_sql("DROP TABLE alembic_version")
+        conn.commit()
     from app.core.db import new_session, set_tenant_context
     s = new_session()
     set_tenant_context(s, None, bypass=True)

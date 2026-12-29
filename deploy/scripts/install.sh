@@ -18,8 +18,11 @@ if grep -q '^LLM_PROVIDER=openai_compatible' .env && grep -q 'ollama' .env; then
 docker compose --env-file .env "${EXTRA[@]}" build
 docker compose --env-file .env "${EXTRA[@]}" up -d
 if [ ${#EXTRA[@]} -gt 0 ]; then
-  MODEL="$(grep '^LLM_MODEL=' .env | cut -d= -f2)"
-  echo "Loading local model ${MODEL} (skipped automatically if already present / offline bundle loaded)…"
-  docker compose --env-file .env exec -T ollama ollama pull "${MODEL}" || echo "Could not pull ${MODEL}; load it from an offline bundle (README)."
+  MODELS="$(grep '^LLM_MODEL=' .env | cut -d= -f2)"
+  if grep -q '^EMBEDDING_PROVIDER=openai_compatible' .env; then MODELS="${MODELS} $(grep '^EMBEDDING_MODEL=' .env | cut -d= -f2)"; fi
+  for MODEL in ${MODELS}; do
+    echo "Loading local model ${MODEL} (skipped automatically if already present / offline bundle loaded)…"
+    docker compose --env-file .env exec -T ollama ollama pull "${MODEL}" || echo "Could not pull ${MODEL}; load it from an offline bundle (README)."
+  done
 fi
 echo "Platform is starting on http://localhost:$(grep '^HTTP_PORT=' .env | cut -d= -f2)"

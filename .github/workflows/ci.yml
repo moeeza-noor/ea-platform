@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -55,11 +55,12 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/requirements*.txt
-      - name: Create the application role and database
+      - name: Create the application role, database and pgvector extension
         run: |
           psql -h localhost -U postgres -v ON_ERROR_STOP=1 \
             -c "CREATE ROLE ea_app LOGIN PASSWORD 'ea_app' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE" \
             -c "CREATE DATABASE ea_test OWNER ea_app"
+          psql -h localhost -U postgres -d ea_test -v ON_ERROR_STOP=1 -c "CREATE EXTENSION vector"
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
 

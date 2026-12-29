@@ -28,6 +28,7 @@ backend/              FastAPI app (app/), tests (tests/)
   app/api/            REST + SSE endpoints
   app/worker.py       renewals (SaaS) / licence enforcement (dedicated)
   app/migrations/     Alembic schema migrations (applied automatically at start-up)
+  app/retrieval/      embeddings, document chunking, tenant-scoped hybrid search
 frontend/             React + TypeScript + Tailwind single-page app
 deploy/               docker-compose, Dockerfiles, nginx, env examples, install/backup/restore/upgrade scripts
 ops/license_tool.py   vendor-side licence key generation and signing
@@ -101,7 +102,7 @@ $EDITOR .env                     # set BOOTSTRAP_ADMIN_* (and licence values for
   `LLM_BASE_URL=http://ollama:11434/v1` and `LLM_MODEL`. `install.sh` then also starts the `ollama` service
   (compose profile `local-llm`) and pulls the model.
 * **Air-gapped installation:** on a connected machine, run `docker compose build`, then `docker save` the
-  images plus `postgres:16-alpine`, `redis:7-alpine` and `ollama/ollama`. Copy the model directory from an
+  images plus `pgvector/pgvector:pg16`, `redis:7-alpine` and `ollama/ollama`. Copy the model directory from an
   Ollama volume as well. On the target, `docker load` the images and restore the model into the `ollama`
   volume. Run `./scripts/upgrade.sh --offline` for later upgrades. Block egress at the host firewall too.
 * **Networks with TLS inspection:** copy `docker-compose.ca.yml.example` to `docker-compose.ca.yml`, point it at
@@ -109,6 +110,16 @@ $EDITOR .env                     # set BOOTSTRAP_ADMIN_* (and licence values for
   secret and is not stored in the images.
 * Backups: `./scripts/backup.sh` (database dump + documents + checksums) and
   `./scripts/restore.sh backups/<timestamp>`.
+* **Semantic search** works out of the box with the built-in embedder (`EMBEDDING_PROVIDER=hashing`): offline,
+  no model, no GPU. For search that understands paraphrases, serve an embedding model locally and set
+  `EMBEDDING_PROVIDER=openai_compatible`, `EMBEDDING_BASE_URL=http://ollama:11434/v1`,
+  `EMBEDDING_MODEL=nomic-embed-text` (`install.sh` pulls it into the bundled Ollama). Changing the model
+  re-indexes automatically. Under `OUTBOUND_NETWORK=deny` only local or private endpoints are accepted.
+* **Upgrading an install created before semantic search** (database image `postgres:16-alpine`): the database
+  image is now `pgvector/pgvector:pg16`. Do not reuse the old data volume with the new image, because Alpine
+  and Debian sort text differently and indexes could become inconsistent. Back up with `./scripts/backup.sh`,
+  pull the new release, remove the old `pgdata` volume, start the stack (the init script creates the role and
+  the `vector` extension), then `./scripts/restore.sh backups/<timestamp>`.
 
 ### Licences (dedicated)
 
@@ -150,6 +161,11 @@ When a licence expires, workspaces become read-only, but reports and full data e
 6. **Roadmap:** initiatives in phases, linked to objectives and gaps, each approved or rejected by a person.
 7. **Reports:** 14 report types in PDF, Excel, PowerPoint and CSV, generated from the live repository.
    Unverified content is labelled.
+8. **Search and grounded answers:** *Architecture Repository → Ask the repository and documents* searches
+   uploaded documents and repository records by meaning. The agent answers questions such as *"What does our
+   DR policy say about payments?"* from the same index and cites the document and passage. With a model
+   configured it summarises the retrieved passages only; without one it quotes them. Retrieved text is treated
+   as untrusted content: it is fenced off in prompts and never acted upon.
 
 ## Status
 
@@ -181,6 +197,13 @@ end-to-end runs of the built UI and of the Docker Compose stack in both profiles
   * about 130 enterprise products with editions and vendor end-of-support dates;
   * 8 industry packs with capability reference models, regulations and discovery questions;
   * TOGAF, ArchiMate, Gartner TIME, IT4IT and COBIT reference concepts.
+* Semantic retrieval:
+  * pgvector on PostgreSQL (exact search per workspace), with a built-in offline embedder or any
+    OpenAI-compatible embedding server (Ollama, vLLM, TEI);
+  * hybrid ranking (vector similarity re-ranked by word overlap), over document passages and repository
+    records, kept in sync on upload, on search and by the worker;
+  * each workspace's passages are filtered by tenant and behind forced row-level security; tests check that one
+    workspace never retrieves another's content.
 * Analysis rules, TIME suggestions, completeness scoring, capability coverage, the roadmap generator, and
   14 report types in 4 formats.
 * SaaS commerce:
@@ -194,9 +217,12 @@ Known limitations / next steps:
 
 * **Payments:** invoices are recorded and marked paid by an operator; there is no payment-gateway integration
   yet (Stripe or similar would be wired to `mark_invoice_paid`).
-* **Semantic retrieval:** documents are processed with extraction, not vector search. pgvector-based retrieval
-  over uploaded documents is the planned Phase 2 addition; Redis is provisioned but not yet used (rate limiting is
-  in-process, which is correct for a single backend replica; move it to Redis before scaling out).
+* **Semantic retrieval limits:** the built-in embedder matches shared vocabulary and word forms, not
+  paraphrases; use a real embedding model for that. Re-ranking is lexical, not a cross-encoder model. Search is
+  exact (no ANN index), which is fast for thousands of passages per workspace; add an HNSW index per embedding
+  dimension before indexing millions. Conversation history is not indexed.
+* **Redis** is provisioned but not yet used (rate limiting is in-process, which is correct for a single backend
+  replica; move it to Redis before scaling out).
 * **Document ingestion** captures entities and relationships. Change statements found in documents, such as
   "we plan to replace X", are not yet turned into change proposals. Only conversation turns do that today.
 * **SSO** (SAML/OIDC), email delivery for invitations (temporary passwords are shown to the inviting admin

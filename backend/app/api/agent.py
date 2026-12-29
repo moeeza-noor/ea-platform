@@ -16,6 +16,7 @@ from ..core.config import get_settings
 from ..core.db import new_session, set_tenant_context
 from ..core.deps import Ctx, require
 from ..core.models import Conversation, Document, Message, Tenant, User
+from ..retrieval import service as retrieval
 from ..services import importer
 from ..services.platform import BillingError, ensure_credits, record_usage
 from .repository import repo_for
@@ -203,9 +204,11 @@ async def upload_document(file: UploadFile = File(...), ctx: Ctx = Depends(requi
     orch = Orchestrator(ctx.db, ctx.tenant, ctx.user)
     proposal = orch.ingest_document_text(text, {"document_id": doc.id, "filename": name})
     doc.status, doc.meta = "parsed", {"kind": "document", "characters": len(text), "proposal_id": proposal["id"] if proposal else None}
+    doc.meta = {**doc.meta, "search_index": retrieval.index_new_document(ctx.db, ctx.tenant_id, doc)}
     record_usage(ctx.db, ctx.tenant, ctx.user.id, "import", s.credits_per_turn, orch.provider.name)
     ctx.db.commit()
-    return {"document": {"id": doc.id, "filename": name, "characters": len(text)}, "proposal": proposal}
+    return {"document": {"id": doc.id, "filename": name, "characters": len(text), "search_index": doc.meta["search_index"]},
+            "proposal": proposal}
 
 
 @router.get("/documents")

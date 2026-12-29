@@ -7,12 +7,16 @@ from datetime import datetime, timezone
 from sqlalchemy import (
     JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint,
 )
+from pgvector.sqlalchemy import VECTOR
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
 
 JSONType = JSON().with_variant(JSONB(), "postgresql")
+# pgvector on PostgreSQL (no fixed dimension: the embedding model is configurable per deployment);
+# a JSON list elsewhere (SQLite in development and tests, where similarity is computed in Python).
+VectorType = JSON().with_variant(VECTOR(), "postgresql")
 
 
 def uid() -> str:
@@ -294,6 +298,30 @@ class Document(Base, TimestampMixin):
     extracted_text: Mapped[str] = mapped_column(Text, default="")
     meta: Mapped[dict] = mapped_column(JSONType, default=dict)
     uploaded_by: Mapped[str] = mapped_column(String(36))
+
+
+class Embedding(Base):
+    """A retrievable passage: a chunk of an uploaded document or the text of a repository record.
+
+    Always tenant-scoped (and behind row-level security on PostgreSQL). ``model`` names the embedding model, so a
+    model change re-indexes instead of mixing incompatible vectors; ``content_hash`` detects stale passages.
+    """
+    __tablename__ = "embeddings"
+    __table_args__ = (
+        Index("ix_embeddings_tenant_source", "tenant_id", "source_kind", "source_id"),
+        Index("ix_embeddings_tenant_model", "tenant_id", "model"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    source_kind: Mapped[str] = mapped_column(String(20))  # document | entity
+    source_id: Mapped[str] = mapped_column(String(36))
+    chunk_index: Mapped[int] = mapped_column(Integer, default=0)
+    text: Mapped[str] = mapped_column(Text)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    model: Mapped[str] = mapped_column(String(120))
+    dimensions: Mapped[int] = mapped_column(Integer)
+    embedding: Mapped[list] = mapped_column(VectorType)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class Snapshot(Base):

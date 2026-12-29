@@ -22,7 +22,7 @@ repository (this one), with its own backend, frontend, deployment and tests.
  Web (React SPA) ──► Nginx ──► FastAPI API ───────────────┬──► PostgreSQL (repository, RLS per tenant)
  Excel / PDF upload           │  auth · RBAC · tenancy     ├──► Object storage (documents, reports)
  REST API clients             │  repository service        ├──► Redis (rate limit, task queue)  [optional]
-                              │  proposal / approval        └──► Vector index (pgvector)        [phase 2]
+                              │  proposal / approval        └──► Vector index (pgvector)        [built]  
                               │  analysis · reports
                               │
                               └─► Agent runtime (in-process)

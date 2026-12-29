@@ -7,5 +7,9 @@ cd "$(dirname "$0")/.."
 ./scripts/backup.sh
 EXTRA=(); grep -q 'ollama' .env && EXTRA=(--profile local-llm)
 if [ "${1:-}" != "--offline" ]; then docker compose --env-file .env "${EXTRA[@]}" build; fi
+# pgvector must exist before the backend migrates; only the database superuser can create it.
+docker compose --env-file .env up -d --wait postgres
+docker compose --env-file .env exec -T postgres sh -c \
+  'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "CREATE EXTENSION IF NOT EXISTS vector"'
 docker compose --env-file .env "${EXTRA[@]}" up -d
 docker compose --env-file .env ps
