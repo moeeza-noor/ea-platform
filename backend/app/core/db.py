@@ -2,8 +2,9 @@
 
 Tenant isolation is enforced in three places:
 1. The service layer always filters by tenant (``TenantScope``).
-2. On PostgreSQL every tenant table has RLS with FORCE enabled; the session
-   sets ``app.tenant_id`` at the start of every transaction.
+2. On PostgreSQL every tenant table has RLS with FORCE enabled (created by the
+   migrations in ``app/migrations``); the session sets ``app.tenant_id`` at the
+   start of every transaction.
 3. Tests assert cross-tenant access fails at the API level.
 """
 from __future__ import annotations
@@ -105,28 +106,3 @@ def _install_rls_hook():
             # Unbound sessions (auth, startup) may only touch platform tables.
             _apply_pg_context(connection, None, False)
 
-
-TENANT_TABLES = [
-    "memberships", "consultant_grants", "subscriptions", "credit_ledger", "usage_events",
-    "invoices", "ea_entities", "ea_entity_versions", "ea_relationships", "change_proposals",
-    "conversations", "messages", "documents", "snapshots", "audit_log", "partner_customers",
-]
-
-
-def enable_row_level_security(engine) -> None:
-    """Create RLS policies (idempotent). PostgreSQL only."""
-    if engine.dialect.name != "postgresql":
-        return
-    with engine.begin() as conn:
-        for table in TENANT_TABLES:
-            conn.execute(text(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"))
-            conn.execute(text(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY"))
-            conn.execute(text(f"DROP POLICY IF EXISTS tenant_isolation ON {table}"))
-            conn.execute(text(
-                f"CREATE POLICY tenant_isolation ON {table} USING ("
-                f" current_setting('app.rls_bypass', true) = 'on'"
-                f" OR tenant_id = NULLIF(current_setting('app.tenant_id', true), '')"
-                f") WITH CHECK ("
-                f" current_setting('app.rls_bypass', true) = 'on'"
-                f" OR tenant_id = NULLIF(current_setting('app.tenant_id', true), ''))"
-            ))

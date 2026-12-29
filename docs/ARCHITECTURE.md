@@ -11,8 +11,8 @@ document never overstates the product.
 
 The repository previously contained only *Rollback*, a Node.js bakery
 storefront (`server.js`, `public/`, `test/`). It shares nothing with this
-product, so it is left untouched. The EA platform lives entirely in
-`ea-platform/` with its own backend, frontend, deployment and tests.
+product, so it was left untouched and the EA platform now lives in its own
+repository (this one), with its own backend, frontend, deployment and tests.
 
 ## 2. System architecture
 
@@ -194,5 +194,5 @@ view is fed by the API — there are no static demo datasets.
 
 ## 9. Implementation status
 
-See `ea-platform/README.md` → *Status* for the authoritative, current list of
+See `README.md` → *Status* for the authoritative, current list of
 implemented and pending capabilities.
