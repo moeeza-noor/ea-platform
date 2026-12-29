@@ -20,33 +20,32 @@ data model, deployment boundaries, security and the phased plan.
 ## Repository layout
 
 ```
-ea-platform/
-  backend/            FastAPI app (app/), tests (tests/)
-    app/agents/       orchestrator, specialist agents, extraction, LLM providers
-    app/ea/           metamodel and knowledge layer (product catalogue, industry packs, frameworks)
-    app/services/     repository, analysis, diagrams, reports, importer, platform (billing/licensing)
-    app/api/          REST + SSE endpoints
-    app/worker.py     renewals (SaaS) / licence enforcement (dedicated)
-  frontend/           React + TypeScript + Tailwind single-page app
-  deploy/             docker-compose, Dockerfiles, nginx, env examples, install/backup/restore/upgrade scripts
-  ops/license_tool.py vendor-side licence key generation and signing
-  docs/ARCHITECTURE.md
+.github/workflows/    CI: backend tests (SQLite + PostgreSQL), frontend build, Docker images, compose
+backend/              FastAPI app (app/), tests (tests/)
+  app/agents/         orchestrator, specialist agents, extraction, LLM providers
+  app/ea/             metamodel and knowledge layer (product catalogue, industry packs, frameworks)
+  app/services/       repository, analysis, diagrams, reports, importer, platform (billing/licensing)
+  app/api/            REST + SSE endpoints
+  app/worker.py       renewals (SaaS) / licence enforcement (dedicated)
+  app/migrations/     Alembic schema migrations (applied automatically at start-up)
+frontend/             React + TypeScript + Tailwind single-page app
+deploy/               docker-compose, Dockerfiles, nginx, env examples, install/backup/restore/upgrade scripts
+ops/license_tool.py   vendor-side licence key generation and signing
+docs/ARCHITECTURE.md
 ```
-
-The existing Rollback bakery app at the repository root is unchanged.
 
 ## Run locally (development)
 
 ```bash
 # backend (SQLite by default)
-cd ea-platform/backend
+cd backend
 pip install -r requirements-dev.txt
 SECRET_KEY=dev-secret-change-me-0123456789abcdef \
 BOOTSTRAP_ADMIN_EMAIL=operator@example.com BOOTSTRAP_ADMIN_PASSWORD='Operat0rPassw0rd' \
 uvicorn app.main:app --reload --port 8000
 
 # frontend (proxies /api to :8000)
-cd ea-platform/frontend
+cd frontend
 npm install
 npm run dev            # http://localhost:5173
 ```
@@ -57,17 +56,38 @@ http://localhost:8000.
 Tests:
 
 ```bash
-cd ea-platform/backend
+cd backend
 python -m pytest tests                                                     # SQLite
 TEST_DATABASE_URL=postgresql://user:pass@localhost:5432/ea_test python -m pytest tests   # PostgreSQL, incl. RLS test
 ```
 
 The PostgreSQL user for tests must **not** be a superuser, because superusers bypass row-level security.
+CI runs both suites on every pull request (`.github/workflows/ci.yml`), together with the frontend typecheck and
+build, both Docker image builds and a validation of the compose files for both profiles.
+
+### Database schema changes
+
+The schema is managed with Alembic (`backend/app/migrations`). The API and the worker apply pending migrations
+at start-up, one process at a time (PostgreSQL advisory lock), so an upgrade is: back up, deploy the new images,
+restart. A database created before migrations existed is adopted automatically.
+
+When you change a model in `app/core/models.py`, add a migration in the same change:
+
+```bash
+cd backend
+DATABASE_URL=sqlite:///./data/dev.sqlite alembic upgrade head          # bring a scratch DB to the current head
+DATABASE_URL=sqlite:///./data/dev.sqlite alembic revision --autogenerate -m "add owner to interfaces"
+# review the generated file in app/migrations/versions, then run the tests
+```
+
+`tests/test_migrations.py` fails when the models and the migrated schema differ, when a downgrade/upgrade round
+trip breaks, or (on PostgreSQL) when a table with a `tenant_id` column lacks forced row-level security. A new
+tenant table therefore needs its RLS policy in its migration; copy the pattern from `0001_baseline.py`.
 
 ## Deploy with Docker Compose (Ubuntu)
 
 ```bash
-cd ea-platform/deploy
+cd deploy
 ./scripts/install.sh saas        # or: dedicated   — first run creates .env with generated secrets
 $EDITOR .env                     # set BOOTSTRAP_ADMIN_* (and licence values for dedicated)
 ./scripts/install.sh saas        # builds and starts postgres, redis, backend, worker, web
@@ -179,8 +199,6 @@ Known limitations / next steps:
   in-process, which is correct for a single backend replica; move it to Redis before scaling out).
 * **Document ingestion** captures entities and relationships. Change statements found in documents, such as
   "we plan to replace X", are not yet turned into change proposals. Only conversation turns do that today.
-* **Schema migrations** use `create_all` (additive). Introduce Alembic before the first schema change that
-  alters existing columns.
 * **SSO** (SAML/OIDC), email delivery for invitations (temporary passwords are shown to the inviting admin
   today), and MFA are not implemented.
 * The LLM path is tested against the provider interfaces; quality with a specific local model should be evaluated

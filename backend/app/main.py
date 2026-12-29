@@ -13,7 +13,8 @@ from sqlalchemy import select, text
 
 from .api import admin, agent, auth, insights, platform_console, repository
 from .core.config import get_settings
-from .core.db import Base, enable_row_level_security, get_engine, new_session, set_tenant_context
+from .core.db import get_engine, new_session, set_tenant_context
+from .core.migrations import startup_lock, upgrade_database
 from .core.models import User
 from .core.security import hash_password
 from .services import platform
@@ -23,8 +24,12 @@ log = logging.getLogger("ea")
 
 def init_database() -> None:
     engine = get_engine()
-    Base.metadata.create_all(engine)
-    enable_row_level_security(engine)
+    with startup_lock(engine):
+        upgrade_database(engine)
+        _seed_and_bootstrap()
+
+
+def _seed_and_bootstrap() -> None:
     db = new_session()
     try:
         set_tenant_context(db, None, bypass=True)
