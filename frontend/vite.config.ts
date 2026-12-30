@@ -5,6 +5,6 @@ export default defineConfig({
   plugins: [react()],
   server: { port: 5173, proxy: { "/api": { target: "http://localhost:8000", changeOrigin: false } } },
   build: {
-    rollupOptions: { output: { manualChunks: { graph: ["cytoscape"], charts: ["recharts"], vendor: ["react", "react-dom", "react-router-dom"] } } },
+    rollupOptions: { output: { manualChunks: { graph: ["cytoscape"], charts: ["recharts"], vendor: ["react", "react-dom", "react-router"] } } },
   },
 });
