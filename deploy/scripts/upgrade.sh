@@ -5,6 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ./scripts/backup.sh
+./scripts/ensure-keys.sh  # e.g. generates DATA_ENCRYPTION_KEY when upgrading from a version without it
 EXTRA=(); grep -q 'ollama' .env && EXTRA=(--profile local-llm)
 if [ "${1:-}" != "--offline" ]; then docker compose --env-file .env "${EXTRA[@]}" build; fi
 # pgvector must exist before the backend migrates; only the database superuser can create it.

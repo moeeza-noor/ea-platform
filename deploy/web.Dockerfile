@@ -9,6 +9,8 @@ COPY frontend/ ./
 RUN npm run build
 
 FROM nginx:1.27-alpine
-COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
+COPY deploy/nginx/http.conf deploy/nginx/tls.conf deploy/nginx/app-locations.inc /etc/nginx/ea/
+COPY --chmod=0755 deploy/nginx/40-ea-select-config.sh /docker-entrypoint.d/
+COPY deploy/nginx/http.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /src/dist /usr/share/nginx/html
-EXPOSE 80
+EXPOSE 80 443

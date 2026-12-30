@@ -13,3 +13,5 @@ deploy/license/*.json
 !deploy/license/README.md
 deploy/docker-compose.ca.yml
 *.tsbuildinfo
+deploy/certs/*
+!deploy/certs/.gitkeep

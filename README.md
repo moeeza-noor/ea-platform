@@ -94,8 +94,34 @@ $EDITOR .env                     # set BOOTSTRAP_ADMIN_* (and licence values for
 ./scripts/install.sh saas        # builds and starts postgres, redis, backend, worker, web
 ```
 
-* The web container (nginx) is the only published port (`HTTP_PORT`, default 8080). Put TLS in front of it,
-  for example at a load balancer or with your own nginx/Traefik certificate setup.
+* The web container (nginx) is the only published service. **TLS:** put the certificate chain and key in
+  `deploy/certs/tls.crt` and `deploy/certs/tls.key`. Then nginx serves HTTPS on `HTTPS_PORT` (default 8443) with
+  TLS 1.2/1.3 and HSTS, and redirects `HTTP_PORT` to it. With `TLS_MODE=on` (the dedicated default),
+  `install.sh` creates a self-signed certificate for `TLS_HOSTNAME` if none exists, and nginx refuses to start
+  without one. `TLS_MODE=off` serves plain HTTP for use behind a load balancer that terminates TLS. Set
+  `PUBLIC_URL` to the address users open.
+* **Encryption at rest:** `install.sh` generates `DATA_ENCRYPTION_KEY` (`scripts/ensure-keys.sh` adds it when
+  upgrading). Uploaded documents are encrypted with a per-workspace key wrapped by it, and MFA seeds with it
+  directly. **Keep a copy of the key outside the backups:** a backup restored without it has unreadable documents
+  and MFA set-ups. To rotate it, move the current value to `DATA_ENCRYPTION_OLD_KEYS`, set a new one and
+  restart. Workspace keys are re-wrapped as they are used, and the old key can be removed afterwards. The
+  database itself (records, conversations, the extracted text used for search) is not encrypted by the
+  application. Run PostgreSQL and the `storage` volume on encrypted disks (LUKS or your cloud provider's
+  volume encryption).
+* **Single sign-on (OIDC):** register the redirect URI `<PUBLIC_URL>/api/auth/oidc/callback` with your identity
+  provider (Entra ID, Okta, Google Workspace, Keycloak, ADFS…). Then set `OIDC_ISSUER`, `OIDC_CLIENT_ID` and
+  `OIDC_CLIENT_SECRET`; the sign-in page shows the SSO button.
+  * Existing accounts are linked by provider-verified email.
+  * `OIDC_ALLOWED_DOMAINS` restricts who can sign in.
+  * With `OIDC_AUTO_PROVISION=true` (the dedicated default), new users join the organisation's workspace with
+    `OIDC_DEFAULT_ROLE`.
+  * In air-gapped mode the provider must be on the internal network.
+* **MFA:** each user can turn on two-step verification (authenticator app, offline) under *Administration → My
+  account & security*. An owner who uses it can then require it for the whole workspace.
+* **Closing a workspace** (owner, *Administration → Workspace*) makes it read-only for `DELETION_GRACE_DAYS`
+  (default 30), during which it can still be exported or reopened. The worker then deletes all of its rows and
+  files, destroys its encryption key and records the deletion. Database backups taken earlier still contain the
+  data until they leave your backup rotation; set that retention to match your deletion commitments.
 * The application connects to PostgreSQL as a non-superuser role (`APP_DB_USER`), which
   `postgres-init/01-app-role.sh` creates. Row-level security therefore applies to every query.
 * The dedicated profile with a local model: set `LLM_PROVIDER=openai_compatible`,
@@ -174,7 +200,16 @@ end-to-end runs of the built UI and of the Docker Compose stack in both profiles
 
 * Deployment profiles and feature boundaries (SaaS vs dedicated), with an outbound-network policy that refuses
   cloud or non-local AI endpoints in dedicated mode.
-* Authentication (scrypt, JWT) and a role/permission matrix enforced on every endpoint.
+* Authentication and access:
+  * scrypt passwords and JWT sessions that can be revoked (password change, MFA change, sign out everywhere);
+  * a role/permission matrix enforced on every endpoint;
+  * TOTP two-step verification with recovery codes and an optional per-workspace requirement;
+  * OpenID Connect single sign-on (PKCE, state, nonce, JWKS-verified ID tokens), tested against a simulated
+    provider.
+* Encryption: HTTPS at nginx (TLS 1.2/1.3, HSTS, self-signed bootstrap); uploaded files encrypted with
+  AES-256-GCM under per-workspace keys wrapped by a rotatable master key.
+* Workspace closure with a grace period, then verified deletion of every row and file, destruction of the
+  workspace key, and a deletion record.
 * Tenant isolation, in two layers:
   * every query is scoped to a tenant;
   * PostgreSQL forces row-level security on tenant tables. A test confirms the DB blocks cross-tenant
@@ -225,7 +260,14 @@ Known limitations / next steps:
   replica; move it to Redis before scaling out).
 * **Document ingestion** captures entities and relationships. Change statements found in documents, such as
   "we plan to replace X", are not yet turned into change proposals. Only conversation turns do that today.
-* **SSO** (SAML/OIDC), email delivery for invitations (temporary passwords are shown to the inviting admin
-  today), and MFA are not implemented.
+* **Identity:** SAML is not supported; use the identity provider's OIDC endpoint. SCIM provisioning and
+  email delivery for invitations are not implemented (temporary passwords are shown to the inviting admin).
+  SSO is tested against a simulated provider, not yet against a specific vendor's tenant.
+* **Encryption at rest** covers uploaded files and MFA seeds. Database contents rely on disk/volume
+  encryption. The master key lives in `.env`; there is no HSM/KMS integration yet.
+* **Internal traffic** between containers (backend ↔ PostgreSQL/Redis/Ollama) runs unencrypted on the private
+  Docker network.
+* **Frontend dependency:** `npm audit` reports advisories for react-router 6 (open redirect via crafted links,
+  ReDoS in route matching). The fix requires react-router 7, which is a breaking upgrade and is still to do.
 * The LLM path is tested against the provider interfaces; quality with a specific local model should be evaluated
   on customer-like data before go-live.
