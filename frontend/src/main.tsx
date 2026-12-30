@@ -22,10 +22,12 @@ import { RepositoryPage } from "./pages/Repository";
 import { RoadmapPage } from "./pages/Roadmap";
 import { TechnologyPage } from "./pages/Technology";
 import { NoWorkspace } from "./pages/NoWorkspace";
+import { MfaRequired } from "./pages/MfaRequired";
 
 function App() {
   const { session } = useSession();
   if (!session) return <AuthPage />;
+  if (session.mfa_required_by_workspace) return <MfaRequired />;
   if (!session.current_workspace) {
     // Operators and partner users may have no customer workspace: only non-workspace areas are available.
     return (
