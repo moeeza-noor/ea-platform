@@ -82,7 +82,12 @@ def get_db():
 
 
 def set_tenant_context(db: Session, tenant_id: str | None, bypass: bool = False) -> None:
-    """Bind the session to a tenant. Applies to every subsequent transaction."""
+    """Bind the session to a tenant. Applies to every subsequent transaction.
+
+    Pending changes are flushed first, under the context they were made in: otherwise a row added for one
+    tenant would be written after the switch, and row-level security would (rightly) refuse it."""
+    if db.new or db.dirty or db.deleted:
+        db.flush()
     db.info["tenant_id"] = tenant_id
     db.info["rls_bypass"] = bypass
     if is_postgres() and db.in_transaction():

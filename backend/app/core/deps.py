@@ -24,6 +24,7 @@ class Ctx:
     tenant: Tenant | None
     role: str | None
     via_consultant_grant: bool = False
+    mfa: bool = False  # the session was established with a second factor
 
     @property
     def tenant_id(self) -> str:
@@ -102,6 +103,8 @@ def get_ctx(
     user = db.get(User, claims.get("sub"))
     if not user or not user.is_active:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Account disabled")
+    if claims.get("ver", 0) != (user.token_version or 0):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session ended (password or security settings changed). Sign in again.")
 
     s = get_settings()
     if not limiter.check(f"user:{user.id}", s.rate_limit_per_minute):
@@ -122,8 +125,11 @@ def get_ctx(
         set_tenant_context(db, tenant.id)
     else:
         set_tenant_context(db, None)
-    return Ctx(db=db, user=user, tenant=tenant, role=role, via_consultant_grant=via)
+    return Ctx(db=db, user=user, tenant=tenant, role=role, via_consultant_grant=via, mfa=bool(claims.get("mfa")))
 
+
+MFA_REQUIRED = ("MFA_REQUIRED: this workspace requires multi-factor authentication. Set up an authenticator app "
+                "under Security, then sign in again.")
 
 WRITE_PERMS = {"repo.write", "repo.approve", "repo.delete", "agent.chat", "import.run",
                "analysis.run", "roadmap.approve", "users.manage", "consultants.manage"}
@@ -135,9 +141,14 @@ def require(permission: str):
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "No workspace selected")
         if not ctx.can(permission):
             raise HTTPException(status.HTTP_403_FORBIDDEN, f"Missing permission: {permission}")
+        if (ctx.tenant.settings or {}).get("require_mfa") and not ctx.mfa:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, MFA_REQUIRED)
         if permission in WRITE_PERMS and ctx.tenant.status == "read_only":
             raise HTTPException(status.HTTP_403_FORBIDDEN,
                                 "Workspace is read-only (subscription or licence expired). Export remains available.")
+        if permission in WRITE_PERMS and ctx.tenant.status == "pending_deletion":
+            raise HTTPException(status.HTTP_403_FORBIDDEN,
+                                "Workspace is closed and scheduled for deletion. Export remains available until then.")
         return ctx
     return dep
 

@@ -65,6 +65,8 @@ def provision_tenant(db: Session, name: str, owner: User, industry: str | None =
     t = Tenant(name=name.strip()[:200], slug=slug, industry=industry, deployment_profile=s.deployment_profile)
     db.add(t)
     db.flush()
+    from ..core import crypto
+    crypto.tenant_key(db, t)  # the workspace's data key exists from the start
     set_tenant_context(db, t.id)
     db.add(Membership(tenant_id=t.id, user_id=owner.id, role="owner"))
     if s.is_saas:

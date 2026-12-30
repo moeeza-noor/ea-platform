@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy import select, text
 
-from .api import admin, agent, auth, insights, platform_console, repository, search
+from .api import admin, agent, auth, insights, platform_console, repository, search, sso
 from .core.config import get_settings
 from .core.db import get_engine, new_session, set_tenant_context
 from .core.migrations import startup_lock, upgrade_database
@@ -74,7 +74,7 @@ def create_app() -> FastAPI:
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         return response
 
-    for r in (auth.router, repository.router, agent.router, insights.router, search.router, admin.router,
+    for r in (auth.router, sso.router, repository.router, agent.router, insights.router, search.router, admin.router,
               platform_console.router, platform_console.partners):
         app.include_router(r)
 
@@ -93,6 +93,7 @@ def create_app() -> FastAPI:
     def public_config():
         from .ea.knowledge import INDUSTRY_PACKS
         return {"profile": s.deployment_profile, "features": s.features, "registration": s.allow_registration,
+                "sso": {"enabled": s.sso_enabled, "label": s.oidc_label},
                 "industries": [{"key": p.key, "label": p.label} for p in INDUSTRY_PACKS.values()]}
 
     # Serve the built SPA when present (nginx serves it in container deployments).

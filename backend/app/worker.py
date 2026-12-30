@@ -18,7 +18,7 @@ from .core.models import Tenant
 from .main import init_database
 from .retrieval import service as retrieval
 from .retrieval.embeddings import EmbeddingError
-from .services import platform
+from .services import lifecycle, platform
 
 log = logging.getLogger("ea.worker")
 _stop = False
@@ -41,10 +41,12 @@ def run_once() -> dict:
             platform.enforce_license(db)
             result = platform.license_status(db)
         db.commit()
-        tenant_ids = list(db.scalars(select(Tenant.id)))
+        result = dict(result or {})
+        result["deletions"] = lifecycle.purge_due(db)
+        set_tenant_context(db, None, bypass=True)
+        tenant_ids = list(db.scalars(select(Tenant.id).where(Tenant.status != "pending_deletion")))
     finally:
         db.close()
-    result = dict(result or {})
     result["search_index"] = refresh_search_indexes(tenant_ids)
     return result
 

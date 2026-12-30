@@ -40,7 +40,9 @@ def validate_password_strength(password: str) -> None:
         raise ValueError("Password must include an uppercase letter and a digit")
 
 
-def create_access_token(user_id: str, tenant_id: str | None) -> str:
+def create_access_token(user_id: str, tenant_id: str | None, version: int = 0, mfa: bool = False) -> str:
+    """``mfa``: this session was established with a second factor (TOTP, recovery code, or an SSO provider that
+    enforces MFA). ``ver``: the user's token version; bumping it revokes every earlier token."""
     s = get_settings()
     issued = datetime.now(timezone.utc)
     payload = {
@@ -49,12 +51,24 @@ def create_access_token(user_id: str, tenant_id: str | None) -> str:
         "iat": issued,
         "exp": issued + timedelta(minutes=s.access_token_minutes),
         "typ": "access",
+        "ver": version,
+        "mfa": mfa,
     }
     return jwt.encode(payload, s.secret_key, algorithm="HS256")
 
 
-def decode_token(token: str) -> dict:
-    return jwt.decode(token, get_settings().secret_key, algorithms=["HS256"])
+def create_purpose_token(subject: str, typ: str, minutes: int, **extra) -> str:
+    """Short-lived token for one step of a flow (MFA challenge, SSO hand-off). Never accepted as an access token."""
+    issued = datetime.now(timezone.utc)
+    payload = {"sub": subject, "typ": typ, "iat": issued, "exp": issued + timedelta(minutes=minutes), **extra}
+    return jwt.encode(payload, get_settings().secret_key, algorithm="HS256")
+
+
+def decode_token(token: str, typ: str = "access") -> dict:
+    claims = jwt.decode(token, get_settings().secret_key, algorithms=["HS256"])
+    if claims.get("typ") != typ:
+        raise jwt.InvalidTokenError("wrong token type")
+    return claims
 
 
 # --------------------------------------------------------------------------- RBAC
