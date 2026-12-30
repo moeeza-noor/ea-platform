@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import { useApi, useSession } from "../lib/session";
 import { Card, Empty, ErrorNote, Loading, PageHeader, Stat, Tabs, fmtDate, human, fmtDay } from "../components/ui";
 import { Field } from "./Auth";
+import { AccountSecurity } from "../components/AccountSecurity";
 
 export function AdminPage() {
   const { session, can } = useSession();
@@ -13,7 +14,7 @@ export function AdminPage() {
     ...(can("users.manage") ? [{ key: "users", label: "Users & access" }] : []),
     ...(saas && can("billing.read") ? [{ key: "billing", label: "Subscription & credits" }] : []),
     ...(!saas ? [{ key: "license", label: "Licence" }] : []),
-    { key: "account", label: "My account" },
+    { key: "account", label: "My account & security" },
   ];
   const [tab, setTab] = useState("workspace");
   return (
@@ -81,7 +82,84 @@ function WorkspaceTab() {
         </dl>
         {can("data.export") && <button className="btn-ghost mt-4" onClick={() => api.download("/admin/export")}><Download size={15} />Download full export (.zip)</button>}
       </Card>
+      {can("users.manage") && <SecurityPolicyCard />}
+      {data.your_role === "owner" && <ClosureCard workspace={data} onChange={reload} />}
     </div>
+  );
+}
+
+function SecurityPolicyCard() {
+  const { can, session } = useSession();
+  const { data, reload } = useApi<any>("/admin/workspace/security");
+  const [err, setErr] = useState<string | null>(null);
+  if (!data) return <Card title="Security"><Loading /></Card>;
+  const without = data.members.filter((m: any) => !m.mfa_enabled && !m.sso);
+  async function toggle(v: boolean) {
+    setErr(null);
+    try { await api.patch("/admin/workspace", { require_mfa: v }); reload(); } catch (e: any) { setErr(e.message); }
+  }
+  return (
+    <Card title="Security">
+      <dl className="grid grid-cols-2 gap-2 text-sm">
+        <dt className="text-slate-500">Two-step verification</dt>
+        <dd className="text-slate-300">{data.require_mfa ? "Required for everyone" : "Optional"}</dd>
+        <dt className="text-slate-500">Members without it</dt>
+        <dd className="text-slate-300">{without.length === 0 ? "None" : without.map((m: any) => m.email).join(", ")}</dd>
+        <dt className="text-slate-500">Uploaded files</dt>
+        <dd className="text-slate-300">Encrypted at rest ({data.encryption.files})</dd>
+      </dl>
+      <p className="mt-3 text-xs text-slate-500">When required, members without two-step verification can sign in only to set it up. Single sign-on sessions count when your identity provider enforces MFA.</p>
+      <ErrorNote error={err} />
+      {can("workspace.manage") && (
+        data.require_mfa
+          ? <button className="btn-ghost mt-4" onClick={() => toggle(false)}>Stop requiring two-step verification</button>
+          : <button className="btn-primary mt-4" disabled={!session?.session?.mfa} onClick={() => toggle(true)}
+                    title={session?.session?.mfa ? "" : "Sign in with two-step verification first"}>Require two-step verification</button>
+      )}
+      {can("workspace.manage") && !data.require_mfa && !session?.session?.mfa && (
+        <p className="mt-2 text-xs text-slate-500">Turn it on for your own account (My account & security) and sign in with it first.</p>
+      )}
+    </Card>
+  );
+}
+
+function ClosureCard({ workspace, onChange }: { workspace: any; onChange: () => void }) {
+  const { session, setSession } = useSession();
+  const [confirm, setConfirm] = useState("");
+  const [password, setPassword] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const closure = workspace.settings?.closure;
+  async function refresh() {
+    onChange();
+    setSession({ ...session!, ...(await api.get<any>("/auth/me")) });
+  }
+  if (workspace.status === "pending_deletion" && closure) {
+    return (
+      <Card title="Workspace closed">
+        <p className="text-sm text-slate-300">All data in this workspace will be permanently deleted after <span className="font-medium text-white">{fmtDay(closure.purge_after)}</span>.
+          Until then it is read-only and you can download the full export.</p>
+        <p className="mt-2 text-xs text-slate-500">Requested by {closure.requested_by} on {fmtDate(closure.requested_at)}. Deletion covers the repository, conversations, documents, search index, audit log and the workspace's encryption key; a deletion record is kept as evidence.</p>
+        <ErrorNote error={err} />
+        <button className="btn-primary mt-4" onClick={async () => {
+          try { await api.post("/admin/workspace/reopen"); await refresh(); } catch (e: any) { setErr(e.message); }
+        }}>Reopen workspace</button>
+      </Card>
+    );
+  }
+  return (
+    <Card title="Close workspace">
+      <p className="text-sm text-slate-400">Closing makes the workspace read-only. After the retention period every record, document and conversation in it is permanently deleted. Download the export first if you need the data.</p>
+      <div className="mt-4 space-y-3">
+        <Field label={`Type the workspace ID to confirm: ${workspace.slug}`}><input className="input font-mono" value={confirm} onChange={(e) => setConfirm(e.target.value)} /></Field>
+        {session?.user.has_password && <Field label="Your password"><input className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>}
+        <ErrorNote error={err} />
+        <button className="btn-ghost text-rose-300" disabled={confirm !== workspace.slug} onClick={async () => {
+          setErr(null);
+          try { await api.post("/admin/workspace/close", { confirm_slug: confirm, password }); setConfirm(""); setPassword(""); await refresh(); }
+          catch (e: any) { setErr(e.message); }
+        }}><Trash2 size={15} />Close and schedule deletion</button>
+      </div>
+    </Card>
   );
 }
 
@@ -261,23 +339,5 @@ function LicenseTab() {
 }
 
 function AccountTab() {
-  const { session } = useSession();
-  const [form, setForm] = useState({ current_password: "", new_password: "" });
-  const [msg, setMsg] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  return (
-    <Card title="My account" className="max-w-lg">
-      <p className="mb-4 text-sm text-slate-400">{session?.user.full_name} · {session?.user.email}</p>
-      <form className="space-y-3" onSubmit={async (e) => {
-        e.preventDefault(); setErr(null); setMsg(null);
-        try { await api.post("/auth/password", form); setMsg("Password changed."); setForm({ current_password: "", new_password: "" }); } catch (ex: any) { setErr(ex.message); }
-      }}>
-        <Field label="Current password"><input className="input" type="password" autoComplete="current-password" value={form.current_password} onChange={(e) => setForm({ ...form, current_password: e.target.value })} /></Field>
-        <Field label="New password" hint="At least 10 characters, with an uppercase letter and a digit."><input className="input" type="password" autoComplete="new-password" value={form.new_password} onChange={(e) => setForm({ ...form, new_password: e.target.value })} /></Field>
-        <ErrorNote error={err} />
-        {msg && <p className="text-sm text-emerald-300">{msg}</p>}
-        <button className="btn-primary">Change password</button>
-      </form>
-    </Card>
-  );
+  return <AccountSecurity />;
 }

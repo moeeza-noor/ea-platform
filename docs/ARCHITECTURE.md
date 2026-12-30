@@ -153,8 +153,25 @@ new methodologies, industries and agents can extend it.
 ## 5. Security
 
 * Auth: scrypt password hashing, short-lived JWT access tokens, tenant claim
-  validated against live membership on every request.
-* RBAC: permission matrix per role (`app/core/rbac.py`); every router declares
+  validated against live membership on every request. Tokens carry a per-user
+  version: a password change, MFA change or "sign out everywhere" revokes all
+  earlier tokens. Tokens are typed, so an MFA challenge or SSO hand-off token is
+  never accepted as a session.
+* MFA: TOTP (RFC 6238) with replay protection and single-use recovery codes
+  (stored hashed); seeds encrypted with the master key. A workspace can require
+  MFA; sessions without it then reach only account set-up (`app/core/totp.py`).
+* SSO: OpenID Connect authorization code flow with PKCE, state and nonce; ID
+  tokens verified against the provider's JWKS (issuer, audience, expiry). Email
+  linking needs a provider-verified address; optional domain allow-list;
+  one-time hand-off in the URL fragment (`app/core/oidc.py`, `app/api/sso.py`).
+* Encryption: TLS at nginx (TLS 1.2/1.3, HSTS). Uploaded files are encrypted
+  with AES-256-GCM under a per-workspace data key, itself wrapped by the master
+  key (`DATA_ENCRYPTION_KEY`, rotatable). Database rows rely on volume/disk
+  encryption (`app/core/crypto.py`).
+* Deletion: closing a workspace starts a grace period (read + export only);
+  the worker then deletes every tenant row and file, destroys the data key and
+  keeps a deletion record (`app/services/lifecycle.py`).
+* RBAC: permission matrix per role (`app/core/security.py`); every router declares
   required permission.
 * Tenant isolation: `TenantScope` service helper + RLS + tests proving that a
   user of tenant A cannot read, update or search tenant B data.
@@ -167,7 +184,7 @@ new methodologies, industries and agents can extend it.
 
 ## 6. API surface (prefix `/api`)
 
-`auth` (register, login, me) · `entities` · `relationships` · `proposals`
+`auth` (register, login + MFA, me, MFA set-up, password, sign out everywhere, OIDC start/callback/exchange) · `entities` · `relationships` · `proposals`
 (approve/reject per op or whole) · `conversations` (SSE turn streaming) ·
 `imports` (Excel/CSV preview + commit, documents) · `dashboards` · `diagrams`
 · `analysis` · `roadmap` · `reports` (xlsx, csv, pdf, pptx) · `audit` ·

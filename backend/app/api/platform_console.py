@@ -69,6 +69,8 @@ def tenant_status(tenant_id: str, body: TenantStatusIn, ctx: Ctx = Depends(requi
     t = ctx.db.get(Tenant, tenant_id)
     if not t:
         raise HTTPException(404, "Not found")
+    if t.status == "pending_deletion":
+        raise HTTPException(409, "The customer closed this workspace; only its owner can reopen it before deletion")
     t.status = body.status
     ctx.db.add(AuditLog(tenant_id=t.id, actor_type="user", actor_id=ctx.user.id, actor_label=f"Platform operator {ctx.user.email}",
                         action="tenant.status", object_type="tenant", object_id=t.id, summary=f"Status → {body.status}"))

@@ -1,7 +1,10 @@
 // API client. All data in the UI comes from these calls — there is no demo data.
 export type Session = {
   access_token: string;
-  user: { id: string; email: string; full_name: string; is_platform_admin: boolean; is_consultant: boolean };
+  user: { id: string; email: string; full_name: string; is_platform_admin: boolean; is_consultant: boolean;
+    mfa_enabled: boolean; sso_linked: boolean; has_password: boolean };
+  session: { mfa: boolean };
+  mfa_required_by_workspace: boolean;
   workspaces: Workspace[];
   current_workspace: Workspace | null;
   permissions: string[];

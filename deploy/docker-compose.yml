@@ -61,7 +61,13 @@ services:
   web:
     build: { context: .., dockerfile: deploy/web.Dockerfile }
     image: ea-platform-web:${APP_VERSION:-latest}
-    ports: ["${HTTP_PORT:-8080}:80"]
+    # TLS: put tls.crt (full chain) and tls.key in deploy/certs/ (install.sh can create a self-signed pair).
+    ports: ["${HTTP_PORT:-8080}:80", "${HTTPS_PORT:-8443}:443"]
+    environment:
+      TLS_MODE: ${TLS_MODE:-auto}
+      PUBLIC_HTTPS_PORT: ${HTTPS_PORT:-8443}
+    volumes:
+      - ./certs:/etc/nginx/certs:ro
     depends_on: [backend]
     restart: unless-stopped
     networks: [internal, edge]

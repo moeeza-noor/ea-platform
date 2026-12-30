@@ -20,7 +20,10 @@ def _configure(tmp_path, profile="saas", extra=None):
         "FRONTEND_DIST": str(tmp_path / "no-dist"),
     })
     for k in ("ALLOW_REGISTRATION", "OUTBOUND_NETWORK", "LICENSE_PUBLIC_KEY", "TRIAL_CREDITS", "BOOTSTRAP_ADMIN_EMAIL",
-              "BOOTSTRAP_ADMIN_PASSWORD", "EMBEDDING_PROVIDER", "EMBEDDING_BASE_URL", "EMBEDDING_MODEL", "EMBEDDING_API_KEY"):
+              "BOOTSTRAP_ADMIN_PASSWORD", "EMBEDDING_PROVIDER", "EMBEDDING_BASE_URL", "EMBEDDING_MODEL", "EMBEDDING_API_KEY",
+              "DATA_ENCRYPTION_KEY", "DATA_ENCRYPTION_OLD_KEYS", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET",
+              "OIDC_REDIRECT_URI", "OIDC_ALLOWED_DOMAINS", "OIDC_AUTO_PROVISION", "OIDC_DEFAULT_ROLE",
+              "OIDC_SATISFIES_MFA", "PUBLIC_URL", "DELETION_GRACE_DAYS"):
         os.environ.pop(k, None)
     os.environ.update(extra or {})
     from app.core import config, db
@@ -28,6 +31,8 @@ def _configure(tmp_path, profile="saas", extra=None):
     db.reset_engine()
     from app.core.deps import limiter
     limiter.reset()
+    from app.core import oidc
+    oidc.reset_cache()
 
 
 def make_client(tmp_path, profile="saas", extra=None):

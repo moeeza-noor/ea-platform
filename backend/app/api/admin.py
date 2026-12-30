@@ -157,6 +157,7 @@ class WorkspaceSettingsIn(BaseModel):
     name: str | None = None
     industry: str | None = None
     llm: dict | None = None  # {"provider": "none"|"openai_compatible"} — per-tenant override within deployment policy
+    require_mfa: bool | None = None
 
 
 @router.get("/workspace")
@@ -189,10 +190,71 @@ def update_workspace(body: WorkspaceSettingsIn, ctx: Ctx = Depends(require("work
         settings = dict(t.settings or {})
         settings["llm"] = {} if provider == "default" else {"provider": provider}
         t.settings = settings
+    if body.require_mfa is not None:
+        if body.require_mfa and not ctx.mfa:
+            # Prevents an owner locking themselves (and everyone) out with a policy they cannot meet.
+            raise HTTPException(422, "Turn on multi-factor authentication for your own account and sign in with it first")
+        settings = dict(t.settings or {})
+        settings["require_mfa"] = body.require_mfa
+        t.settings = settings
+        ctx.db.add(AuditLog(tenant_id=t.id, actor_type="user", actor_id=ctx.user.id, actor_label=ctx.user.email,
+                            action="workspace.mfa_policy", object_type="tenant", object_id=t.id,
+                            summary="Multi-factor authentication " + ("required" if body.require_mfa else "no longer required")))
     ctx.db.add(AuditLog(tenant_id=t.id, actor_type="user", actor_id=ctx.user.id, actor_label=ctx.user.email,
                         action="workspace.update", object_type="tenant", object_id=t.id, summary="Workspace settings updated"))
     ctx.db.commit()
     return workspace(ctx)
+
+
+@router.get("/workspace/security")
+def workspace_security(ctx: Ctx = Depends(require("users.manage"))):
+    """Who has MFA on, for admins enforcing the policy."""
+    rows = ctx.db.execute(select(Membership, User).join(User, User.id == Membership.user_id)
+                          .where(Membership.tenant_id == ctx.tenant_id)).all()
+    return {"require_mfa": bool((ctx.tenant.settings or {}).get("require_mfa")),
+            "members": [{"email": u.email, "role": m.role, "mfa_enabled": bool(u.mfa_enabled), "sso": bool(u.sso_subject)}
+                        for m, u in rows],
+            "encryption": {"files": "AES-256-GCM, per-workspace key", "key_created": bool(ctx.tenant.data_key_enc)},
+            "closure": (ctx.tenant.settings or {}).get("closure")}
+
+
+class CloseIn(BaseModel):
+    confirm_slug: str
+    password: str = ""
+
+
+@router.post("/workspace/close")
+def close_workspace(body: CloseIn, ctx: Ctx = Depends(get_ctx)):
+    """Owner-only. Starts the deletion grace period; the workspace becomes read-only and stays exportable."""
+    from ..core.security import verify_password
+    from ..services import lifecycle
+    if not ctx.tenant or ctx.role != "owner" or ctx.via_consultant_grant:
+        raise HTTPException(403, "Only a workspace owner can close the workspace")
+    if (ctx.tenant.settings or {}).get("require_mfa") and not ctx.mfa:
+        raise HTTPException(403, "MFA_REQUIRED: sign in with multi-factor authentication first")
+    if ctx.tenant.status == "pending_deletion":
+        raise HTTPException(409, "Already scheduled for deletion")
+    if body.confirm_slug.strip() != ctx.tenant.slug:
+        raise HTTPException(422, f"Type the workspace ID ({ctx.tenant.slug}) to confirm")
+    if ctx.user.password_hash.startswith("scrypt$") and not verify_password(body.password, ctx.user.password_hash):
+        raise HTTPException(400, "Password is incorrect")
+    closure = lifecycle.close_workspace(ctx.db, ctx.tenant, ctx.user.email)
+    ctx.db.commit()
+    return {"status": ctx.tenant.status, "closure": closure}
+
+
+@router.post("/workspace/reopen")
+def reopen_workspace(ctx: Ctx = Depends(get_ctx)):
+    from ..services import lifecycle
+    if not ctx.tenant or ctx.role != "owner" or ctx.via_consultant_grant:
+        raise HTTPException(403, "Only a workspace owner can reopen the workspace")
+    if (ctx.tenant.settings or {}).get("require_mfa") and not ctx.mfa:
+        raise HTTPException(403, "MFA_REQUIRED: sign in with multi-factor authentication first")
+    if ctx.tenant.status != "pending_deletion":
+        raise HTTPException(409, "Workspace is not scheduled for deletion")
+    lifecycle.reopen_workspace(ctx.db, ctx.tenant, ctx.user.email)
+    ctx.db.commit()
+    return {"status": ctx.tenant.status}
 
 
 @router.get("/export")
@@ -219,10 +281,11 @@ def full_export(ctx: Ctx = Depends(require("data.export"))):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("export.json", json.dumps(payload, default=str, indent=1))
+        from ..core import crypto
         for d in db.scalars(select(Document).where(Document.tenant_id == tid)):
             p = Path(d.storage_path)
-            if p.exists():
-                z.write(p, f"documents/{d.id}_{d.filename}")
+            if p.exists():  # files are encrypted at rest; the export contains the originals
+                z.writestr(f"documents/{d.id}_{d.filename}", crypto.decrypt_file_bytes(db, ctx.tenant, p.read_bytes(), p.name))
     repo.audit("data.export", "tenant", tid, "Full data export downloaded")
     db.commit()
     return Response(buf.getvalue(), media_type="application/zip",

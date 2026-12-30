@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from ..agents import specialists
 from ..agents.orchestrator import Orchestrator
+from ..core import crypto
 from ..core.config import get_settings
 from ..core.db import new_session, set_tenant_context
 from ..core.deps import Ctx, require
@@ -146,7 +147,7 @@ def _store(ctx: Ctx, name: str, content: bytes, content_type: str) -> Document:
     folder = s.storage_dir / ctx.tenant_id / "documents"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{uuid.uuid4()}_{name}"
-    path.write_bytes(content)
+    path.write_bytes(crypto.encrypt_file_bytes(ctx.db, ctx.tenant, content, path.name))  # encrypted at rest
     d = Document(tenant_id=ctx.tenant_id, filename=name, content_type=content_type or "application/octet-stream",
                  size_bytes=len(content), storage_path=str(path), uploaded_by=ctx.user.id)
     ctx.db.add(d)

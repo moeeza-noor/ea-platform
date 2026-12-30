@@ -43,6 +43,9 @@ class Tenant(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(String(20), default="active")  # active | suspended | read_only | closed
     deployment_profile: Mapped[str] = mapped_column(String(20), default="saas")
     settings: Mapped[dict] = mapped_column(JSONType, default=dict)
+    # This workspace's data key, wrapped (encrypted) by the deployment master key. Deleting it crypto-shreds the
+    # workspace's encrypted files, including copies in old backups once the database dumps age out.
+    data_key_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class User(Base, TimestampMixin):
@@ -55,6 +58,13 @@ class User(Base, TimestampMixin):
     is_platform_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     is_consultant: Mapped[bool] = mapped_column(Boolean, default=False)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Incremented on password/MFA changes: every token issued before then stops working.
+    token_version: Mapped[int] = mapped_column(Integer, default=0)
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    mfa_secret_enc: Mapped[str | None] = mapped_column(Text, nullable=True)  # encrypted with the master key
+    mfa_last_step: Mapped[int | None] = mapped_column(Integer, nullable=True)  # replay protection
+    mfa_recovery_hashes: Mapped[list] = mapped_column(JSONType, default=list)
+    sso_subject: Mapped[str | None] = mapped_column(String(400), nullable=True, unique=True)  # "<issuer>|<sub>"
 
 
 class Membership(Base, TimestampMixin):
@@ -322,6 +332,25 @@ class Embedding(Base):
     dimensions: Mapped[int] = mapped_column(Integer)
     embedding: Mapped[list] = mapped_column(VectorType)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class UsedToken(Base):
+    """One-time tokens already redeemed (SSO hand-off), kept until they would have expired anyway."""
+    __tablename__ = "used_tokens"
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class DeletionRecord(Base):
+    """Evidence that a closed workspace was purged. Platform-level: it outlives the workspace's own data."""
+    __tablename__ = "deletion_records"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    deleted_tenant_id: Mapped[str] = mapped_column(String(36), index=True)
+    tenant_name: Mapped[str] = mapped_column(String(200))
+    requested_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    purged_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    summary: Mapped[dict] = mapped_column(JSONType, default=dict)
 
 
 class Snapshot(Base):
