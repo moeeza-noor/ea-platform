@@ -3,7 +3,7 @@ import {
   LogOut, Map, MessageSquareText, Network, Settings, ShieldCheck, Target,
 } from "lucide-react";
 import { type ReactNode } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink } from "react-router";
 import { useApi, useSession } from "../lib/session";
 import { EntityDrawer } from "./EntityDrawer";
 

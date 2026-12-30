@@ -1,6 +1,6 @@
 import { Check, Map, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { api } from "../lib/api";
 import { useApi, useSession } from "../lib/session";
 import { Card, ClassBadge, Empty, ErrorNote, Loading, PageHeader, SeverityBadge, Stat, human, pct } from "../components/ui";

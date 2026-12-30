@@ -1,5 +1,5 @@
 import { ArrowRight, MessageSquareText } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router";
 import { BarList, StackBar, TrendChart } from "../components/charts";
 import { Card, ClassBadge, Empty, ErrorNote, Loading, PageHeader, Progress, SERIES, SeverityBadge, Stat, human, pct } from "../components/ui";
 import { useApi, useSession } from "../lib/session";

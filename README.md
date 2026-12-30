@@ -267,7 +267,5 @@ Known limitations / next steps:
   encryption. The master key lives in `.env`; there is no HSM/KMS integration yet.
 * **Internal traffic** between containers (backend ↔ PostgreSQL/Redis/Ollama) runs unencrypted on the private
   Docker network.
-* **Frontend dependency:** `npm audit` reports advisories for react-router 6 (open redirect via crafted links,
-  ReDoS in route matching). The fix requires react-router 7, which is a breaking upgrade and is still to do.
 * The LLM path is tested against the provider interfaces; quality with a specific local model should be evaluated
   on customer-like data before go-live.
